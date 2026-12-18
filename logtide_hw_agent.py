@@ -31,7 +31,7 @@ import urllib.request
 from collections import namedtuple
 from datetime import datetime, timezone
 
-AGENT_VERSION = "1.2.0"
+AGENT_VERSION = "1.3.0"
 SERVICE_NAME = "logtide-hw-agent"
 EVENT_SERVICE = "hardware"
 
@@ -101,6 +101,7 @@ class CommandTimeout(CollectorTimeout):
         CollectorTimeout.__init__(self, msg)
         self.proc = proc
 
+
 class Deadline(object):
     def __init__(self, seconds):
         self.end = time.time() + seconds
@@ -166,19 +167,21 @@ class Config(object):
         self.interval = _int(env.get("LOGTIDE_HW_INTERVAL"), 60, minimum=5)
         self.state_dir = env.get("LOGTIDE_HW_STATE_DIR") or "/var/lib/logtide-hw-agent"
         self.dry_run = (env.get("LOGTIDE_HW_DRY_RUN") or "").lower() in ("1", "true", "yes")
+        # Wall-clock budgets (seconds). One collection cycle must never be held
+        # up by a dying disk or a hung BMC. Keyed by collector name.
         self.collectors_config = {
             "smart": {
-                "collector_timeout": _int(env.get("LOGTIDE_HW_SMART_COLLECTOR_BUDGET"), 45, 5),
-                "device_timeout": _int(env.get("LOGTIDE_HW_SMART_COLLECTOR_DEVICE_TIMEOUT"), 15, 5),
+                "collector_timeout": _int(env.get("LOGTIDE_HW_SMART_COLLECTOR_BUDGET"), 45, minimum=5),
+                "device_timeout": _int(env.get("LOGTIDE_HW_SMART_COLLECTOR_DEVICE_TIMEOUT"), 15, minimum=2),
             },
             "ipmi": {
-                "collector_timeout": _int(env.get("LOGTIDE_HW_IPMI_COLLECTOR_BUDGET"), 30, 5),
+                "collector_timeout": _int(env.get("LOGTIDE_HW_IPMI_COLLECTOR_BUDGET"), 30, minimum=5),
             },
-            "ipmi_sel": {
-                "collector_timeout": _int(env.get("LOGTIDE_HW_IPMI_SEL_COLLECTOR_BUDGET"), 30, 5),
+            "sel": {
+                "collector_timeout": _int(env.get("LOGTIDE_HW_IPMI_SEL_COLLECTOR_BUDGET"), 30, minimum=5),
             },
-            "process_kill_wait": _int(env.get("LOGTIDE_HW_COLLECTORS_PROCESS_KILL_WAIT"), 5, 5),
-            "max_stuck_children": _int(env.get("LOGTIDE_HW_COLLECTORS_MAX_STUCK_CHILDREN"), 8, 8),
+            "process_kill_wait": _int(env.get("LOGTIDE_HW_COLLECTORS_PROCESS_KILL_WAIT"), 5, minimum=1),
+            "max_stuck_children": _int(env.get("LOGTIDE_HW_COLLECTORS_MAX_STUCK_CHILDREN"), 8, minimum=1),
         }
         raw = env.get("LOGTIDE_HW_COLLECTORS")
         if raw and raw.strip():
@@ -422,9 +425,10 @@ def read_by_id_map(dev_root="/dev/disk/by-id"):
 
 
 def collect_smart(ctx):
-    deadline = Deadline(ctx.config.collectors_config["smart"]["collector_timeout"])
+    cfg = ctx.config.collectors_config["smart"]
+    deadline = Deadline(cfg["collector_timeout"])
     _, out = ctx.run(["smartctl", "--scan-open", "-j"],
-                     timeout=deadline.timeout(ctx.config.collectors_config["smart"]["device_timeout"]))
+                     timeout=deadline.timeout(cfg["device_timeout"]))
     try:
         scan = json.loads(out)
     except ValueError:
@@ -457,7 +461,7 @@ def collect_smart(ctx):
         if d.get("type"):
             args += ["-d", d["type"]]
         try:
-            _, doc = ctx.run(args, timeout=deadline.timeout(ctx.config.collectors_config["smart"]["device_timeout"]))
+            _, doc = ctx.run(args, timeout=deadline.timeout(cfg["device_timeout"]))
             metrics.extend(parse_smart_device(json.loads(doc), by_id))
             probed += 1
         except CollectorUnavailable:
@@ -861,7 +865,8 @@ def _write_state(ctx, name, value):
 
 
 def collect_sel(ctx):
-    rc, out = ctx.run(["ipmitool", "sel", "elist"], timeout=Deadline(ctx.config.collectors_config["ipmi_sel"]["collector_timeout"]).timeout())
+    budget = ctx.config.collectors_config["sel"]["collector_timeout"]
+    rc, out = ctx.run(["ipmitool", "sel", "elist"], timeout=Deadline(budget).timeout())
     if rc != 0 and "|" not in out:
         raise CollectorUnavailable("ipmitool sel elist failed (no BMC device?)")
     entries = parse_sel(out)
@@ -1509,7 +1514,8 @@ def run_collectors(ctx, names=None):
     for n in background:
         runner = ctx.runners.get(n)
         if runner is None:
-            runner = ctx.runners[n] = BackgroundRunner(COLLECTORS[n], ctx, ctx.config.collectors_config.get(n, {}).get("collector_timeout", 45))
+            budget = ctx.config.collectors_config.get(n, {}).get("collector_timeout", 45)
+            runner = ctx.runners[n] = BackgroundRunner(COLLECTORS[n], ctx, budget)
         runner.ensure_started()
     # background collectors last: the others run while they work
     ordered = [n for n in names if n not in background] + background
