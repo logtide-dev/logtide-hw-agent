@@ -5,7 +5,7 @@
 # CAP_SYSLOG, which a non-root user inside the container cannot get.
 FROM python:3.12-alpine
 
-RUN apk add --no-cache smartmontools ipmitool
+RUN apk add --no-cache smartmontools ipmitool tzdata
 
 WORKDIR /app
 COPY logtide_hw_agent.py /app/logtide_hw_agent.py

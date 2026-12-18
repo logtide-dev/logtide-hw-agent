@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0]
+
+### Added
+
+- Collector time budgets are configurable from the environment: `LOGTIDE_HW_SMART_COLLECTOR_BUDGET`, `LOGTIDE_HW_SMART_COLLECTOR_DEVICE_TIMEOUT`, `LOGTIDE_HW_IPMI_COLLECTOR_BUDGET`, `LOGTIDE_HW_IPMI_SEL_COLLECTOR_BUDGET`, `LOGTIDE_HW_COLLECTORS_PROCESS_KILL_WAIT` and `LOGTIDE_HW_COLLECTORS_MAX_STUCK_CHILDREN`. Defaults are the values that were hardcoded before, so nothing changes unless you set them. Useful on hosts with many disks or a slow BMC. Thanks to @EmanueleIannuzzi (#3).
+
+### Changed
+
+- The Docker image ships `tzdata`, so `TZ` works inside the container.
+
 ## [1.2.0]
 
 ### Added

@@ -689,7 +689,7 @@ class HostInfoTest(TmpRootCase):
         self.assertEqual(info.attrs["hw.vendor"], "Dell Inc.")
         self.assertEqual(info.attrs["hw.model"], "PowerEdge R740")
         self.assertEqual(info.attrs["os.kernel"], "6.8.0-45-generic")
-        self.assertEqual(info.attrs["agent.version"], "1.2.0")
+        self.assertEqual(info.attrs["agent.version"], "1.3.0")
         self.assertEqual(one(m, "hw.memory.size").value, 16384000 * 1024)
 
     def test_os_release(self):
@@ -936,7 +936,43 @@ class ConfigTest(TmpRootCase):
         self.assertEqual(cfg.interval, 60)
         self.assertEqual(cfg.state_dir, "/var/lib/logtide-hw-agent")
         self.assertFalse(cfg.dry_run)
-        self.assertEqual(agent.AGENT_VERSION, "1.2.0")
+        self.assertEqual(agent.AGENT_VERSION, "1.3.0")
+
+    def test_collector_budgets_default_to_the_old_constants(self):
+        cc = agent.Config({}).collectors_config
+        self.assertEqual(cc["smart"], {"collector_timeout": 45, "device_timeout": 15})
+        self.assertEqual(cc["ipmi"]["collector_timeout"], 30)
+        self.assertEqual(cc["sel"]["collector_timeout"], 30)
+        self.assertEqual(cc["process_kill_wait"], 5)
+        self.assertEqual(cc["max_stuck_children"], 8)
+
+    def test_collector_budgets_from_env(self):
+        cc = agent.Config({
+            "LOGTIDE_HW_SMART_COLLECTOR_BUDGET": "120",
+            "LOGTIDE_HW_SMART_COLLECTOR_DEVICE_TIMEOUT": "30",
+            "LOGTIDE_HW_IPMI_COLLECTOR_BUDGET": "60",
+            "LOGTIDE_HW_IPMI_SEL_COLLECTOR_BUDGET": "90",
+            "LOGTIDE_HW_COLLECTORS_PROCESS_KILL_WAIT": "2",
+            "LOGTIDE_HW_COLLECTORS_MAX_STUCK_CHILDREN": "4",
+        }).collectors_config
+        self.assertEqual(cc["smart"], {"collector_timeout": 120, "device_timeout": 30})
+        self.assertEqual(cc["ipmi"]["collector_timeout"], 60)
+        self.assertEqual(cc["sel"]["collector_timeout"], 90)
+        self.assertEqual(cc["process_kill_wait"], 2)
+        self.assertEqual(cc["max_stuck_children"], 4)
+
+    def test_collector_budgets_clamp_and_ignore_garbage(self):
+        cc = agent.Config({
+            "LOGTIDE_HW_SMART_COLLECTOR_BUDGET": "0",
+            "LOGTIDE_HW_SMART_COLLECTOR_DEVICE_TIMEOUT": "-3",
+            "LOGTIDE_HW_IPMI_COLLECTOR_BUDGET": "soon",
+            "LOGTIDE_HW_COLLECTORS_PROCESS_KILL_WAIT": "0",
+            "LOGTIDE_HW_COLLECTORS_MAX_STUCK_CHILDREN": "0",
+        }).collectors_config
+        self.assertEqual(cc["smart"], {"collector_timeout": 5, "device_timeout": 2})
+        self.assertEqual(cc["ipmi"]["collector_timeout"], 30)
+        self.assertEqual(cc["process_kill_wait"], 1)
+        self.assertEqual(cc["max_stuck_children"], 1)
 
 
 class FakeResponse(object):
@@ -1074,13 +1110,13 @@ class CommandTimeoutTest(TmpRootCase):
         self.assertLess(time.time() - started, 15)
 
     def test_stuck_child_is_abandoned_not_waited_on(self):
-        with mock.patch("subprocess.Popen", FakeProc), mock.patch.object(agent, "KILL_WAIT", 0.01):
+        with mock.patch("subprocess.Popen", FakeProc), mock.patch.dict(self.ctx.config.collectors_config, {"process_kill_wait": 0.01}):
             with self.assertRaises(agent.CommandTimeout) as cm:
                 self.ctx.run(["smartctl", "-a"], timeout=0.01)
         self.assertEqual(cm.exception.proc.pid, 4242)
 
     def test_too_many_stuck_children_blocks_new_ones(self):
-        for i in range(agent.MAX_STUCK_CHILDREN):
+        for i in range(self.ctx.config.collectors_config["max_stuck_children"]):
             self.ctx.abandoned["d%d" % i] = FakeProc()
         with self.assertRaises(agent.CollectorTimeout):
             self.ctx.run(["smartctl", "-a"])
@@ -1165,7 +1201,7 @@ class BackgroundSmartTest(TmpRootCase):
         self.ctx.background = {"smart"}
         self.ctx.smartctl_available = lambda: False
         with mock.patch.dict(agent.COLLECTORS, {"smart": smart}), \
-                mock.patch.dict(agent.COLLECTOR_BUDGET, {"smart": 0.3}):
+                mock.patch.dict(self.ctx.config.collectors_config["smart"], {"collector_timeout": 0.3}):
             names = ["smart", "hwmon"]
             m1 = agent.run_collectors(self.ctx, names)
             self.assertEqual(status(m1)["smart"], 1)
@@ -1193,7 +1229,7 @@ class BackgroundSmartTest(TmpRootCase):
 
         self.ctx.background = {"smart"}
         with mock.patch.dict(agent.COLLECTORS, {"smart": smart}), \
-                mock.patch.dict(agent.COLLECTOR_BUDGET, {"smart": 0.1}):
+                mock.patch.dict(self.ctx.config.collectors_config["smart"], {"collector_timeout": 0.1}):
             m = agent.run_collectors(self.ctx, ["smart"])
             release.set()
         self.assertEqual(one(m, "hw.agent.collector.status", collector="smart").value, 0)

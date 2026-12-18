@@ -113,6 +113,12 @@ journalctl -u logtide-hw-agent -f
 | `LOGTIDE_HW_STATE_DIR` | `/var/lib/logtide-hw-agent` | Where the last BMC event id is stored |
 | `LOGTIDE_HW_DRY_RUN` | off | `1` prints payloads to stdout instead of sending |
 | `LOGTIDE_HW_KMSG_PATH` | `/dev/kmsg` | Kernel log device (testing) |
+| `LOGTIDE_HW_SMART_COLLECTOR_BUDGET` | `45` | Seconds the `smart` collector may take for all disks in one cycle (minimum 5) |
+| `LOGTIDE_HW_SMART_COLLECTOR_DEVICE_TIMEOUT` | `15` | Seconds a single `smartctl` call may take, per disk (minimum 2) |
+| `LOGTIDE_HW_IPMI_COLLECTOR_BUDGET` | `30` | Seconds the `ipmi` collector may take for sensors and power supplies (minimum 5) |
+| `LOGTIDE_HW_IPMI_SEL_COLLECTOR_BUDGET` | `30` | Seconds the `sel` collector may take to read the BMC event log, `ipmitool sel elist` (minimum 5) |
+| `LOGTIDE_HW_COLLECTORS_PROCESS_KILL_WAIT` | `5` | Seconds to wait for a timed out command to exit after SIGKILL before abandoning it (minimum 1) |
+| `LOGTIDE_HW_COLLECTORS_MAX_STUCK_CHILDREN` | `8` | Abandoned commands that may still be alive; at the limit no new command is started (minimum 1) |
 
 Collectors are enabled by default. Set `LOGTIDE_HW_COLLECTORS` to the ones you want to
 keep, for example `LOGTIDE_HW_COLLECTORS=smart,edac,hwmon,thermal,ipmi,sel,net,kmsg` turns
