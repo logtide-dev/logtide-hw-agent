@@ -101,15 +101,6 @@ class CommandTimeout(CollectorTimeout):
         CollectorTimeout.__init__(self, msg)
         self.proc = proc
 
-
-# Wall-clock budgets (seconds). One collection cycle must never be held up by a
-# dying disk or a hung BMC.
-SMART_DEVICE_TIMEOUT = 15
-COLLECTOR_BUDGET = {"smart": 45, "ipmi": 30, "sel": 30}
-KILL_WAIT = 5
-MAX_STUCK_CHILDREN = 8
-
-
 class Deadline(object):
     def __init__(self, seconds):
         self.end = time.time() + seconds
@@ -175,6 +166,20 @@ class Config(object):
         self.interval = _int(env.get("LOGTIDE_HW_INTERVAL"), 60, minimum=5)
         self.state_dir = env.get("LOGTIDE_HW_STATE_DIR") or "/var/lib/logtide-hw-agent"
         self.dry_run = (env.get("LOGTIDE_HW_DRY_RUN") or "").lower() in ("1", "true", "yes")
+        self.collectors_config = {
+            "smart": {
+                "collector_timeout": _int(env.get("LOGTIDE_HW_SMART_COLLECTOR_BUDGET"), 45, 5),
+                "device_timeout": _int(env.get("LOGTIDE_HW_SMART_COLLECTOR_DEVICE_TIMEOUT"), 15, 5),
+            },
+            "ipmi": {
+                "collector_timeout": _int(env.get("LOGTIDE_HW_IPMI_COLLECTOR_BUDGET"), 30, 5),
+            },
+            "ipmi_sel": {
+                "collector_timeout": _int(env.get("LOGTIDE_HW_IPMI_SEL_COLLECTOR_BUDGET"), 30, 5),
+            },
+            "process_kill_wait": _int(env.get("LOGTIDE_HW_COLLECTORS_PROCESS_KILL_WAIT"), 5, 5),
+            "max_stuck_children": _int(env.get("LOGTIDE_HW_COLLECTORS_MAX_STUCK_CHILDREN"), 8, 8),
+        }
         raw = env.get("LOGTIDE_HW_COLLECTORS")
         if raw and raw.strip():
             wanted = [c.strip().lower() for c in raw.split(",") if c.strip()]
@@ -245,7 +250,7 @@ class Context(object):
         On timeout the child is killed and reaped with a bounded wait; a child
         that survives SIGKILL (D-state on a failing disk) is abandoned, never
         waited on without a timeout."""
-        if len(self.live_stuck()) >= MAX_STUCK_CHILDREN:
+        if len(self.live_stuck()) >= self.config.collectors_config["max_stuck_children"]:
             raise CollectorTimeout("too many stuck child processes, not starting %s" % args[0])
         try:
             proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -256,7 +261,7 @@ class Context(object):
         except subprocess.TimeoutExpired:
             proc.kill()
             try:
-                proc.communicate(timeout=KILL_WAIT)
+                proc.communicate(timeout=self.config.collectors_config["process_kill_wait"])
             except subprocess.TimeoutExpired:
                 log.error("%s (pid %d) is stuck and ignores SIGKILL, abandoning it",
                           args[0], proc.pid)
@@ -417,9 +422,9 @@ def read_by_id_map(dev_root="/dev/disk/by-id"):
 
 
 def collect_smart(ctx):
-    deadline = Deadline(COLLECTOR_BUDGET["smart"])
+    deadline = Deadline(ctx.config.collectors_config["smart"]["collector_timeout"])
     _, out = ctx.run(["smartctl", "--scan-open", "-j"],
-                     timeout=deadline.timeout(SMART_DEVICE_TIMEOUT))
+                     timeout=deadline.timeout(ctx.config.collectors_config["smart"]["device_timeout"]))
     try:
         scan = json.loads(out)
     except ValueError:
@@ -452,7 +457,7 @@ def collect_smart(ctx):
         if d.get("type"):
             args += ["-d", d["type"]]
         try:
-            _, doc = ctx.run(args, timeout=deadline.timeout(SMART_DEVICE_TIMEOUT))
+            _, doc = ctx.run(args, timeout=deadline.timeout(ctx.config.collectors_config["smart"]["device_timeout"]))
             metrics.extend(parse_smart_device(json.loads(doc), by_id))
             probed += 1
         except CollectorUnavailable:
@@ -775,7 +780,7 @@ def parse_psu_sdr(text):
 
 
 def collect_ipmi(ctx):
-    deadline = Deadline(COLLECTOR_BUDGET["ipmi"])
+    deadline = Deadline(ctx.config.collectors_config["ipmi"]["collector_timeout"])
     rc, out = ctx.run(["ipmitool", "sensor"], timeout=deadline.timeout())
     if rc != 0 and "|" not in out:
         raise CollectorUnavailable("ipmitool sensor failed (no BMC device?)")
@@ -856,7 +861,7 @@ def _write_state(ctx, name, value):
 
 
 def collect_sel(ctx):
-    rc, out = ctx.run(["ipmitool", "sel", "elist"], timeout=Deadline(COLLECTOR_BUDGET["sel"]).timeout())
+    rc, out = ctx.run(["ipmitool", "sel", "elist"], timeout=Deadline(ctx.config.collectors_config["ipmi_sel"]["collector_timeout"]).timeout())
     if rc != 0 and "|" not in out:
         raise CollectorUnavailable("ipmitool sel elist failed (no BMC device?)")
     entries = parse_sel(out)
@@ -1504,7 +1509,7 @@ def run_collectors(ctx, names=None):
     for n in background:
         runner = ctx.runners.get(n)
         if runner is None:
-            runner = ctx.runners[n] = BackgroundRunner(COLLECTORS[n], ctx, COLLECTOR_BUDGET.get(n, 45))
+            runner = ctx.runners[n] = BackgroundRunner(COLLECTORS[n], ctx, ctx.config.collectors_config.get(n, {}).get("collector_timeout", 45))
         runner.ensure_started()
     # background collectors last: the others run while they work
     ordered = [n for n in names if n not in background] + background

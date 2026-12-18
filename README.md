@@ -113,6 +113,12 @@ journalctl -u logtide-hw-agent -f
 | `LOGTIDE_HW_STATE_DIR` | `/var/lib/logtide-hw-agent` | Where the last BMC event id is stored |
 | `LOGTIDE_HW_DRY_RUN` | off | `1` prints payloads to stdout instead of sending |
 | `LOGTIDE_HW_KMSG_PATH` | `/dev/kmsg` | Kernel log device (testing) |
+| `LOGTIDE_HW_SMART_COLLECTOR_BUDGET`| `45`            | Maximum time (in seconds) allowed for the SMART collector to retrieve data before it is terminated|
+| `LOGTIDE_HW_SMART_COLLECTOR_DEVICE_TIMEOUT`         | `15`        | Maximum time (in seconds) allowed for an individual device's SMART data retrieval operation         |
+| `LOGTIDE_HW_IPMI_COLLECTOR_BUDGET`         | `30`        | Maximum time (in seconds) allowed for the IPMI collector to retrieve data before it is terminated|
+| `LOGTIDE_HW_IPMI_SEL_COLLECTOR_BUDGET`         | `30`        | Maximum time (in seconds) allowed for the IPMI collector to retrieve System Event Log (SEL) and sensor data combined before it is terminated (see [Using IPMItool to View System Information (`sel elist`)](https://docs.oracle.com/cd/E19464-01/820-6850-11/IPMItool.html#50602039_97331))            |
+| `LOGTIDE_HW_COLLECTORS_PROCESS_KILL_WAIT`         | `5`        | Maximum time (in seconds) to wait for a collector process to terminate before proceeding with forced termination            |
+| `LOGTIDE_HW_COLLECTORS_MAX_STUCK_CHILDREN`         | `8`        | Maximum number of "stuck" (waiting) collector child processes allowed to coexist at any given time            |
 
 Collectors are enabled by default. Set `LOGTIDE_HW_COLLECTORS` to the ones you want to
 keep, for example `LOGTIDE_HW_COLLECTORS=smart,edac,hwmon,thermal,ipmi,sel,net,kmsg` turns
